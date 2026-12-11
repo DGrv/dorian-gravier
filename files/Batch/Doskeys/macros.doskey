@@ -29,3 +29,5 @@ ls=eza -lh -smod --git
 lsa=eza -lha -smod --git
 json2csv=cat "$1"  | mlr --ijson --ocsv filter '$Expression !=~ "---------------"'
 nlt=wnlctl toggle
+qr=powershell -NoProfile -Command "curl.exe -s ('https://qrenco.de/' + [uri]::EscapeDataString('$*'))"
+macros=doskey /macros

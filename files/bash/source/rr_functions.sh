@@ -11,6 +11,52 @@ uColorold() { # change all color from a logo to one unique color (e.g. for templ
 	# convert "map.jpg" -colorspace gray -contrast-stretch 0 +level-colors "none,#ff0000" -transparent black "map_uColor3.png"
 }
 
+searchinlists() {
+
+# .[]
+# The file is an array of lists, and this takes each list one at a time. Everything after it runs separately for each list.
+
+# .ListName as $n
+# Saves the list’s name in a variable $n. You need this because the next steps dive deep into the object and you’d lose track of which list you’re in. The variable keeps it available.
+
+# ..
+# “Recurse”: walks through every value inside the list (the object itself, Orders, each order, each field, every string, number, and boolean, at any depth).
+
+# strings
+# Keeps only the values that are strings and drops numbers, booleans, objects, and arrays. Now you have every text value in that list.
+
+# select(test("dcc";"i"))
+# Keeps only strings where the regex dcc matches. "i" makes it case-insensitive, like ag -i.
+
+# "\($n): \(.)"
+# Builds the output line. \( ... ) inserts a value into the text: $n is the list name, and . is the current matching string.
+
+# -r
+# “Raw” output: prints plain text without JSON quotes around it.
+
+  if [ $# -lt 2 ]; then
+    echo "Usage: searchinlists PATTERN FILE..." >&2
+    return 1
+  fi
+  local pattern="$1"
+  shift
+   # Colors only when printing to a terminal (not when piping to a file or less)
+  local c=0
+  [ -t 1 ] && c=1
+
+  jq -r --arg p "$pattern" --argjson c "$c" '
+    def col(code): if $c == 1 then "\u001b[\(code)m" else "" end;
+    .[] | .ListName as $n | .. | strings | select(test($p; "i"))
+    | gsub("(?<m>" + $p + ")"; col("1;31") + .m + col("0"); "i")
+    | col("35") + input_filename + col("0") + ": "
+      + col("32") + $n + col("0") + ": " + .
+  ' "$@"
+
+
+}
+
+
+
 jsonDecode() { # Decode json to remove unicode and \r\n for viewing, like RRE files
 
 	local input="$1"

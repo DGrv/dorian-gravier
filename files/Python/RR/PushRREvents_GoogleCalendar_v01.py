@@ -21,7 +21,7 @@ SCOPES = ["https://www.googleapis.com/auth/calendar"]
 cID="c68b1567d9cb7dcf87bd496cfdde9e473ea36c74499bc78db7ac1f653ba00865@group.calendar.google.com"
 
 # json api
-apijsonrr = "https://api.raceresult.com/370831/ANPSEOUEK8L69XG3IRBDMQKV4SGIRHUN"
+apijsonrr = "https://api.raceresult.com/435361/ANPSEOUEK8L69XG3IRBDMQKV4SGIRHUN"
 
 
 def main():

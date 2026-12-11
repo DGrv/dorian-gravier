@@ -125,26 +125,45 @@ concatmp4 () { # concat all mp4 in a folder
 
 
 
-mergemp3 () { # Merge mp3 and copy cover from first file in the output
-	rm -f listmerge
-	first=$(ls *.mp3 | head -n 1)
+mergemp3 () { # Merge mp3s and copy cover from first file into the output
+	local out="merge.mp3"
+	local list
+	list=$(mktemp) || return 1
 
-	for i in *.mp3; do 
-		echo "file '$i'" >> listmerge
+	local files=()
+	local f
+	for f in *.mp3; do
+		[[ -e $f && $f != "$out" ]] && files+=("$f")
+	done
+
+	if (( ${#files[@]} == 0 )); then
+		echo "No mp3 files found" >&2
+		rm -f "$list"
+		return 1
+	fi
+
+
+	local q="'\\''"   # the text '\'' (how ffmpeg concat escapes a ')
+	local line
+	for f in "${files[@]}"; do
+		echo "$f"
+		line="$PWD/$f"
+		line=${line//\'/$q}
+		printf "file '%s'\n" "$line" >> "$list"
 	done
 
 	ffmpeg -stats -loglevel error \
-		-f concat -safe 0 -i listmerge \
-		-i "$first" \
+		-f concat -safe 0 -i "$list" \
+		-i "${files[0]}" \
 		-map 0:a \
-		-map 1:v \
+		-map 1:v? \
 		-c copy \
 		-id3v2_version 3 \
 		-metadata:s:v title="Album cover" \
 		-metadata:s:v comment="Cover (front)" \
-		merge.mp3
+		"$out"
 
-	rm listmerge
+	rm -f "$list"
 }
 
 
