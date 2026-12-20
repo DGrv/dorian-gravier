@@ -100,6 +100,7 @@ module Timetrap
           # Per-event day breakdown: strip all tags to get the event name
           if has_ka || has_event
             name = note.gsub(/@\S+/, "").strip
+            name = name.sub(/[_\s-]*(19|20)\d{2}\z/, "").strip  # drop trailing year suffix (e.g. "_2025") so years share one row
             name = "(no name)" if name.empty?
             if has_ka
               years_ka_detail[start_year][name] += days_count
@@ -153,19 +154,42 @@ module Timetrap
              fmt_days(ka_days), pct_ka, pct_ka, bar_ka]
         end
 
-        # Details: days per event name, grouped by year.
-        # Column 1 = days on @ka entries, column 2 = days on @event entries without @ka.
-        self.output << "\n  Details (days per event):\n"
+        # Details: one table, one row per event name, two columns per year.
+        # KA = days on @ka entries, Ev = days on @event entries without @ka.
+        self.output << "
+  Details (days per event):
+"
         detail_years = (years_ka_detail.keys + years_event_only_detail.keys).uniq.sort
-        detail_years.each do |year|
-          self.output << "    %s\n" % year
-          self.output << "      %8s  %10s    %s\n" % ["DaysKA", "DaysEvOnly", "Event"]
-          ka      = years_ka_detail[year]
-          ev_only = years_event_only_detail[year]
-          names = (ka.keys + ev_only.keys).uniq.sort
-          names.each do |name|
-            self.output << "      %8s  %10s    %s\n" % [fmt_days(ka[name]), fmt_days(ev_only[name]), name]
+        names = detail_years.flat_map { |y| years_ka_detail[y].keys + years_event_only_detail[y].keys }.uniq.sort
+
+        unless names.empty?
+          cw    = 6                                   # width of one KA / Ev cell
+          gw    = cw * 2 + 3                          # width of one year group
+          nw    = [names.map(&:length).max, "Event".length].max
+          rule  = lambda do |l, m, r|
+            "  " + l + "─" * (nw + 2) + detail_years.map { m + "─" * gw }.join + r + "
+"
           end
+          cells = lambda { |ka, ev| " %#{cw}s %#{cw}s " % [ka, ev] }
+
+          self.output << rule.call("┌", "┬", "┐")
+          self.output << "  │ %-#{nw}s " % "Event" +
+            detail_years.map { |y| "│" + y.to_s.center(gw) }.join + "│
+"
+          self.output << "  │ %-#{nw}s " % "" +
+            detail_years.map { "│" + cells.call("KA", "Ev") }.join + "│
+"
+          self.output << rule.call("├", "┼", "┤")
+          names.each do |name|
+            self.output << "  │ %-#{nw}s " % name +
+              detail_years.map { |y| "│" + cells.call(fmt_days(years_ka_detail[y][name]), fmt_days(years_event_only_detail[y][name])) }.join + "│
+"
+          end
+          self.output << rule.call("├", "┼", "┤")
+          self.output << "  │ %-#{nw}s " % "Total" +
+            detail_years.map { |y| "│" + cells.call(fmt_days(years_ka_detail[y].values.sum), fmt_days(years_event_only_detail[y].values.sum)) }.join + "│
+"
+          self.output << rule.call("└", "┴", "┘")
         end
       end
     end

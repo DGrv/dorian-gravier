@@ -51,17 +51,34 @@ module Timetrap
         self.output = ""
 
         weeks = Hash.new(0)
+        first_start = {}  # earliest entry start per week, used for the month name
 
         # Sum weekly durations (bucket by the entry's start week)
         entries.each do |e|
           next unless e.end
           week = e.start.strftime("%Y-%W")
           weeks[week] += e.duration
+          first_start[week] = e.start if first_start[week].nil? || e.start < first_start[week]
         end
 
-        self.output << "   Week       Hours     %        Progress\n"
+        self.output << "Explanation:\n"
+        self.output << "  - Entries are grouped by the week of their start date (weeks start on Monday, %W number). Running entries are skipped.\n"
+        self.output << "  - Month = month of the first entry of the week.\n"
+        self.output << "  - Target (goal the %% and progress bar are measured against):\n"
+        self.output << "      TARGET_HOURS = %.1f h/week\n" % TARGET_HOURS
+        self.output << "  - Bar: %s = up to 100%%, %s = unfilled, %s = over target.\n\n" % [CHAR_NORMAL, CHAR_EMPTY, CHAR_OVER]
 
+        self.output << "  Year  Month  Week     Hours     %   Progress\n"
+
+        prev_year = nil
         weeks.keys.sort.each do |w|
+          year, week_no = w.split("-")
+          # Separator line between years
+          if prev_year && year != prev_year
+            self.output << "  " + "-" * (BAR_WIDTH + 38) + "\n"
+          end
+          prev_year = year
+
           hours = (weeks[w] / 3600.0).round(2)
 
           pct = (hours / TARGET_HOURS * 100).round
@@ -82,8 +99,8 @@ module Timetrap
             CHAR_EMPTY  * empty +
             CHAR_OVER   * over_units
 
-          self.output << "%10s     %5.2f     %3d%%   %s\n" %
-            [w, hours, pct, bar]
+          self.output << "  %4s  %-5s  %4s  %7.2f  %4d%%   %s\n" %
+            [year, first_start[w].strftime("%b"), week_no, hours, pct, bar]
         end
       end
     end

@@ -49,6 +49,10 @@ module Timetrap
       CHAR_OVER   = "▉"
       CHAR_EMPTY  = "-"
 
+      # ANSI colours for weekend rows, keyed by Date#wday (0 = Sunday, 6 = Saturday)
+      COLOR_WEEKEND = { 6 => "\e[36m", 0 => "\e[35m" }   # Saturday cyan, Sunday magenta
+      COLOR_RESET   = "\e[0m"
+
       # Split an entry into per-day seconds. An entry spanning several days
       # contributes to each calendar day it covers: from its start to the next
       # midnight on the first day, whole days in between, and midnight to its end
@@ -83,9 +87,23 @@ module Timetrap
           end
         end
 
-        self.output << "   Day           Hours     %     Progress (#{CHAR_EVENT}=@event #{CHAR_NORMAL}=other #{CHAR_OVER}=over)\n"
+        self.output << "Explanation:\n"
+        self.output << "  - Each entry is split across every calendar day it covers (midnight-spanning entries count on each day). Running entries are skipped.\n"
+        self.output << "  - Target (goal the %% and progress bar are measured against):\n"
+        self.output << "      TARGET_HOURS = %s h/day\n" % TARGET_HOURS
+        self.output << "  - Bar: %s = @event hours, %s = other hours, %s = unfilled, %s = over target.\n\n" % [CHAR_EVENT, CHAR_NORMAL, CHAR_EMPTY, CHAR_OVER]
 
+        self.output << "  Year  Month  Day     Hours     %   Progress (#{CHAR_EVENT}=@event #{CHAR_NORMAL}=other #{CHAR_OVER}=over)\n"
+
+        prev_year = nil
         days.keys.sort.each do |d|
+          year, month_no, day_no = d.split("-")
+          # Separator line between years
+          if prev_year && year != prev_year
+            self.output << "  " + "-" * (BAR_WIDTH + 38) + "\n"
+          end
+          prev_year = year
+
           # Derive from raw seconds so other >= 0 always (event is a subset of total).
           hours       = (days[d] / 3600.0).round(2)
           event_hours = days_event[d] / 3600.0
@@ -107,8 +125,14 @@ module Timetrap
             CHAR_EMPTY  * empty +
             CHAR_OVER   * over_units
 
-          self.output << "%10s     %5.2f     %3d%%   %s\n" %
-            [d, hours, pct, bar]
+          line = "  %4s  %-5s  %3s  %7.2f  %4d%%   %s" %
+            [year, Date::ABBR_MONTHNAMES[month_no.to_i], day_no, hours, pct, bar]
+
+          # Colour the whole row on weekends (ANSI escape codes)
+          color = COLOR_WEEKEND[Date.new(year.to_i, month_no.to_i, day_no.to_i).wday]
+          line = "#{color}#{line}#{COLOR_RESET}" if color
+
+          self.output << line << "\n"
         end
       end
     end

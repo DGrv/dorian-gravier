@@ -858,168 +858,306 @@ dtjoin.fuzzy <- function(DATA1, DATA2, on1 = "col.DATA", on2 = "col.DATA2", .max
 
 
 
-compareDT2 <- function(DT1, DT2, key = "GoActiveRegistrationID") {
+compareDT2 <- function(DT1, DT2, key = "GoActiveRegistrationID",
+                       only_diff_cols = TRUE,   # initial state: hide columns without difference
+                       # (a checkbox in the HTML lets the user show them)
+                       quiet = FALSE) {         # FALSE = cat() a summary line
+  
+  
+  # =====================================================================
+  # Example loop: compare d26 / d27 in blocks of 50 columns
+  # =====================================================================
+  # ll <- seq(4, ncol(d26), 50)
+  # ll <- c(ll, (ncol(d26)))
+  # ll
+  # for (i in 1:(length(ll)-1) ) {
+  #   cat("Col ", ll[i], "-", ll[i+1])
+  #   
+  #   colselection <- c(1:3, ll[i]:ll[i+1])
+  #   compareDT2(d26[, .SD, .SDcols = colselection], d27[, .SD, .SDcols = colselection], key="pid")
+  #   
+  # }
+  
+  
   
   library(data.table)
   library(DT)
+  library(htmltools)
   
-  # Work on copies to preserve the original tables
+  # Object names for the legend and headers
+  name1 <- deparse1(substitute(DT1))
+  name2 <- deparse1(substitute(DT2))
+  
+  # Colors
+  col_A    <- "#dbeafe"   # DT1 header (blue)
+  col_B    <- "#fef3c7"   # DT2 header (amber)
+  col_diff <- "#fde2e2"   # differing cell
+  sep      <- "2px solid #64748b"
+  
+  # Work on copies
   A <- copy(as.data.table(DT1))
   B <- copy(as.data.table(DT2))
   
   # Validate key
   stopifnot(key %in% names(A), key %in% names(B))
-  
   if (anyNA(A[[key]]) || anyNA(B[[key]])) {
     stop("The key column cannot contain NA.")
   }
-  
   if (anyDuplicated(A[[key]]) || anyDuplicated(B[[key]])) {
     stop("The key must be unique in both tables.")
   }
   
-  # Compare only columns shared by both tables
+  # Common columns
   common <- setdiff(intersect(names(A), names(B)), key)
+  if (!length(common)) stop("No common columns to compare.")
   
-  if (!length(common)) {
-    stop("No common columns to compare.")
-  }
+  # Rows present in only one table (reported in the summary)
+  only_in_A <- sum(!A[[key]] %in% B[[key]])
+  only_in_B <- sum(!B[[key]] %in% A[[key]])
   
-  # Rename columns for side-by-side comparison
+  # Rename for side-by-side
   setnames(A, common, paste0(common, "_A"))
   setnames(B, common, paste0(common, "_B"))
   
-  # Full join keeps records missing from either table
+  # Full join
   out <- merge(A, B, by = key, all = TRUE, sort = FALSE)
   
-  # Compare each pair of columns, treating NA vs NA as equal
-  changed_cols <- character()
-  
+  # Compare pairs, NA vs NA = equal
   for (nm in common) {
+    a <- out[[paste0(nm, "_A")]]
+    b <- out[[paste0(nm, "_B")]]
     
-    col_A <- paste0(nm, "_A")
-    col_B <- paste0(nm, "_B")
-    
-    a <- out[[col_A]]
-    b <- out[[col_B]]
-    
-    both_na <- is.na(a) & is.na(b)
+    both_na      <- is.na(a) & is.na(b)
     both_present <- !is.na(a) & !is.na(b)
     
     same <- both_na
     same[both_present] <- a[both_present] == b[both_present]
     
-    # Create a flag for each column pair
-    flag <- paste0("diff_", nm)
-    out[, (flag) := !same]
-    
-    changed_cols <- c(changed_cols, flag)
+    out[, (paste0("diff_", nm)) := !same]
   }
   
   # Keep only rows with at least one difference
-  changed <- rep(FALSE, nrow(out))
-  
-  for (flag in changed_cols) {
-    changed <- changed | out[[flag]]
-  }
-  
+  changed <- Reduce(`|`, lapply(paste0("diff_", common), function(f) out[[f]]))
   out <- out[changed]
   
+  # ---- No difference: say so and stop ----
   if (nrow(out) == 0L) {
-    message("No differences found between the tables.")
+    if (!quiet) cat("  -> tables are IDENTICAL on", length(common), "compared column(s)\n")
     return(invisible(NULL))
   }
   
-  # Interleave columns: A, B, A, B, ...
-  ordered_cols <- c(
-    key,
-    unlist(lapply(common, function(nm) {
-      c(paste0(nm, "_A"), paste0(nm, "_B"))
-    }))
-  )
+  # Number of differing rows per column
+  n_diff <- vapply(common, function(nm) sum(out[[paste0("diff_", nm)]]), integer(1))
+  diff_names <- common[n_diff > 0]
   
-  setcolorder(out, c(ordered_cols, changed_cols))
-  
-  # Keep difference flags available for styling,
-  # but hide them from the displayed table
-  display_data <- as.data.frame(out)
-  
-  hidden_targets <- seq(
-    from = length(ordered_cols),
-    to = length(ordered_cols) + length(changed_cols) - 1L
-  )
-  
-  # Interactive HTML table
-  result <- DT::datatable(
-    display_data,
-    rownames = FALSE,
-    colnames = c(
-      key,
-      unlist(lapply(common, function(nm) {
-        c(paste0(nm, " (DT1)"), paste0(nm, " (DT2)"))
-      })),
-      changed_cols
-    ),
-    extensions = "FixedColumns",
-    options = list(
-      pageLength = 20,
-      lengthMenu = list(
-        c(10, 20, 50, 100, -1),
-        c("10", "20", "50", "100", "All")
-      ),
-      scrollX = TRUE,
-      fixedColumns = list(leftColumns = 1),
-      autoWidth = TRUE,
-      dom = "lftip",
-      columnDefs = list(
-        list(
-          targets = hidden_targets,
-          visible = FALSE,
-          searchable = FALSE
-        ),
-        list(
-          className = "dt-center",
-          targets = 0
-        )
-      )
-    )
-  )
-  
-  # Highlight differing cells in red
-  for (nm in common) {
-    
-    flag <- paste0("diff_", nm)
-    
-    result <- result |>
-      DT::formatStyle(
-        columns = c(paste0(nm, "_A"), paste0(nm, "_B")),
-        valueColumns = flag,
-        target = "cell",
-        backgroundColor = DT::styleEqual(
-          c(TRUE, FALSE),
-          c("#fde2e2", "white")
-        ),
-        color = DT::styleEqual(
-          c(TRUE, FALSE),
-          c("#991b1b", "#222222")
-        ),
-        fontWeight = DT::styleEqual(
-          c(TRUE, FALSE),
-          c("bold", "normal")
-        )
-      )
+  # ---- Summary line ----
+  if (!quiet) {
+    cat(sprintf("  -> DIFFERENT: %d row(s), %d/%d column(s)",
+                nrow(out), length(diff_names), length(common)))
+    if (only_in_A || only_in_B) {
+      cat(sprintf(" [keys only in %s: %d, only in %s: %d]",
+                  name1, only_in_A, name2, only_in_B))
+    }
+    cat("\n     ", paste0(diff_names, " (", n_diff[n_diff > 0], ")", collapse = ", "), "\n")
   }
   
-  # Highlight the ID column
-  result <- result |>
-    DT::formatStyle(
-      columns = key,
-      fontWeight = "bold",
-      backgroundColor = "#f1f5f9"
-    )
+  changed_cols <- paste0("diff_", common)
+  same_names   <- setdiff(common, diff_names)   # columns without any difference
   
-  return(result)
+  # Interleave columns
+  cols_A <- paste0(common, "_A")
+  cols_B <- paste0(common, "_B")
+  ordered_cols <- c(key, as.vector(rbind(cols_A, cols_B)))
+  setcolorder(out, c(ordered_cols, changed_cols))
+  
+  # 0-based column indices for DataTables
+  hidden_targets <- seq(length(ordered_cols), length.out = length(changed_cols))
+  
+  # Center numeric/integer columns, keep everything else left (by column type)
+  is_num <- vapply(ordered_cols, function(cl) is.numeric(out[[cl]]), logical(1),
+                   USE.NAMES = FALSE)
+  center_targets <- which(is_num) - 1L
+  left_targets   <- which(!is_num) - 1L
+  
+  # 0-based indices of the DT1/DT2 columns that have no difference (toggled by checkbox)
+  same_targets <- if (length(same_names)) {
+    match(c(paste0(same_names, "_A"), paste0(same_names, "_B")), ordered_cols) - 1L
+  } else integer(0)
+  
+  col_defs <- list(
+    list(targets = hidden_targets, visible = FALSE, searchable = FALSE)
+  )
+  if (only_diff_cols && length(same_targets)) {
+    col_defs <- c(col_defs, list(list(targets = same_targets, visible = FALSE)))
+  }
+  if (length(center_targets)) {
+    col_defs <- c(col_defs, list(list(targets = center_targets, className = "dt-center")))
+  }
+  if (length(left_targets)) {
+    col_defs <- c(col_defs, list(list(targets = left_targets, className = "dt-left")))
+  }
+  
+  # ---- Two-row header ----
+  header <- withTags(table(
+    class = "display",
+    thead(
+      tr(
+        th(rowspan = 2, key, class = "cmp-key", style = "vertical-align: middle;"),
+        lapply(common, function(nm)
+          th(colspan = 2, nm,
+             style = paste0("text-align:center; border-left:", sep, ";"))),
+        lapply(changed_cols, function(f) th(rowspan = 2, f))
+      ),
+      tr(
+        unlist(lapply(common, function(nm) list(
+          th(name1, style = paste0("background:", col_A, "; border-left:", sep, ";")),
+          th(name2, style = paste0("background:", col_B, ";"))
+        )), recursive = FALSE)
+      )
+    )
+  ))
+  
+  # ---- Legend ----
+  swatch <- function(bg, label) {
+    tags$span(
+      style = "display:inline-flex; align-items:center; margin-right:18px;",
+      tags$span(style = paste0(
+        "display:inline-block; width:14px; height:14px; margin-right:6px;",
+        "border:1px solid #94a3b8; background:", bg, ";")),
+      label
+    )
+  }
+  
+  legend <- tags$caption(
+    style = "caption-side: top; text-align: left; padding: 6px 0 10px 0; font-size: 13px;",
+    swatch(col_A,    HTML(paste0("<b>DT1</b> = ", htmlEscape(name1)))),
+    swatch(col_B,    HTML(paste0("<b>DT2</b> = ", htmlEscape(name2)))),
+    swatch(col_diff, "value differs"),
+    tags$span(style = "color:#64748b;",
+              sprintf("%d differing row(s), %d/%d differing column(s), key: %s",
+                      nrow(out), length(diff_names), length(common), key))
+  )
+  
+  # ---- Checkbox "show all columns" (built in JS at init) ----
+  toggle_js <- if (length(same_targets)) sprintf(
+    "var nd = [%s];
+     var box = $(api.table().container()).find('div.cmp-toggle');
+     box.html('<label style=\"cursor:pointer; user-select:none;\">' +
+              '<input type=\"checkbox\" class=\"cmp-showall\" %s style=\"margin-right:6px; vertical-align:middle;\">' +
+              'Show columns without differences (%d)</label>');
+     box.find('input').on('change', function() {
+       api.columns(nd).visible(this.checked, false);
+       api.columns.adjust().draw(false);
+     });",
+    paste(same_targets, collapse = ","),
+    if (only_diff_cols) "" else "checked",
+    length(same_names)
+  ) else ""
+  
+  # ---- Table: native DataTables horizontal scroll (header scrolls with body) ----
+  result <- datatable(
+    as.data.frame(out),
+    container     = header,
+    caption       = legend,
+    rownames      = FALSE,
+    fillContainer = FALSE,
+    extensions    = "FixedColumns",
+    class         = "cell-border stripe hover compact cmp-table",
+    options = list(
+      pageLength   = 20,
+      lengthMenu   = list(c(10, 20, 50, 100, -1),
+                          c("10", "20", "50", "100", "All")),
+      autoWidth    = FALSE,
+      scrollX      = TRUE,                       # DataTables syncs header + body
+      fixedColumns = list(leftColumns = 1),      # key column stays visible
+      dom          = 'l<"cmp-toggle">frtip',
+      columnDefs   = col_defs,
+      initComplete = JS(
+        "function() {",
+        "  var api = this.api();",
+        toggle_js,
+        "  setTimeout(function(){ api.columns.adjust(); }, 0);",
+        "  $(window).on('resize', function(){ api.columns.adjust(); });",
+        "}"
+      ),
+      drawCallback = JS("function(){ this.api().columns.adjust(); }")
+    )
+  )
+  
+  # Highlight differing cells
+  for (nm in common) {
+    result <- formatStyle(
+      result,
+      columns         = c(paste0(nm, "_A"), paste0(nm, "_B")),
+      valueColumns    = paste0("diff_", nm),
+      backgroundColor = styleEqual(TRUE, col_diff),
+      color           = styleEqual(TRUE, "#991b1b"),
+      fontWeight      = styleEqual(TRUE, "bold")
+    )
+  }
+  
+  # Thick separator before each DT1/DT2 pair (same as in the header)
+  result <- formatStyle(result, cols_A, borderLeft = sep)
+  
+  # Key column
+  result <- formatStyle(result, key, fontWeight = "bold", backgroundColor = "#f1f5f9")
+  
+  # ---- CSS: font, borders (no width / scroll / sticky overrides) ----
+  css <- tags$style(HTML("
+    .cmp-table, .cmp-table th, .cmp-table td,
+    .dataTables_wrapper .dataTables_info,
+    .dataTables_wrapper .dataTables_filter,
+    .dataTables_wrapper .dataTables_length {
+      font-family: 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    table.cmp-table th,
+    table.cmp-table td {
+      white-space: nowrap;
+    }
+    .dataTables_wrapper div.cmp-toggle {
+      float: left;
+      margin: 4px 0 0 24px;
+      font-size: 13px;
+    }
+    table.cmp-table.cell-border th,
+    table.cmp-table.cell-border td {
+      border-right: 1px solid #cbd5e1 !important;
+      border-top:   1px solid #cbd5e1 !important;
+    }
+    table.cmp-table.cell-border th:first-child,
+    table.cmp-table.cell-border td:first-child {
+      border-left: 1px solid #cbd5e1 !important;
+    }
+    table.cmp-table thead th {
+      font-weight: 600;
+      color: #0f172a;
+      background: #ffffff;
+      border-bottom: 2px solid #64748b !important;
+    }
+    /* fixed key column (FixedColumns): opaque background so data slides under it */
+    table.cmp-table tbody td.dtfc-fixed-left,
+    table.cmp-table thead th.dtfc-fixed-left,
+    table.cmp-table thead th.cmp-key {
+      background: #f1f5f9 !important;
+    }
+  "))
+  
+  result <- htmlwidgets::prependContent(result, css)
+  
+  # Summary also available programmatically
+  attr(result, "diff_summary") <- list(rows = nrow(out),
+                                       n_diff_by_col = n_diff[n_diff > 0],
+                                       only_in_DT1 = only_in_A,
+                                       only_in_DT2 = only_in_B)
+  result
+
+
+  
+  
 }
+
 
 
 compareDT <- function(
